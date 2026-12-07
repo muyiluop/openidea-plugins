@@ -1,0 +1,202 @@
+# JVM Default Parameters（OpenIDEA 插件）
+
+给 IDE 为项目列出的**每个 JVM 启动配置**统一加上 JVM 参数（`-Xmx`、`-D`、`-XX`…）和程序参数，
+不用再一个个手动编辑启动配置。参数与 Spring 无关：只要是 JVM 应用，`-Dspring.profiles.active=dev`
+这类值直接写在 VM options 或程序参数里就行，插件不认识任何框架概念。
+
+> 插件 id：`muyiluop.jvm-default-parameters` · 插件 API `^1.3`（OpenIDEA v0.1.39 可用）
+
+## 它解决什么问题
+
+多模块 / 微服务工程里，IDE 会自动为每个 `@SpringBootApplication` 主类生成启动项
+（`java -cp ${classpath} <主类>`），但这些自动生成项**没有 VM 参数**入口，也不能被插件直接编辑。
+本插件把这些启动项以 **相同 id** 写进项目里的 `.openidea/run.toml`——宿主对同 id 的规则是
+「保存的配置赢」，于是你在运行对话框里点开的还是原来那条，但命令行已经带上了你的参数。
+
+## 快速开始
+
+1. `Settings › Plugins › JVM Default Parameters` 里填 `VM options`（例如
+   `-Dspring.cloud.nacos.config.namespace=dev`）和/或 `程序参数`。
+2. 命令面板执行 **JVM 参数：应用到所有启动配置**。
+3. 打开运行对话框，直接启动即可。
+
+只想看会写什么：执行 **JVM 参数：预览**（不写任何文件）。
+
+## 它写了什么
+
+| 文件 | 作用 |
+| --- | --- |
+| `.openidea/run.toml` | 为每个检测到的启动类保存一条与 IDE 同 id 的配置，命令行带上你的参数 |
+| `.openidea/settings.toml` | 把这几个参数固定到本项目（见下面“作用域”一节），之后全局值改不动它 |
+
+生成的一条长这样（和 IDE 自己的导入器写法一致，`${classpath}` 由 IDE 启动前解析）：
+
+```toml
+[[configurations]]
+id = "application:attach-dma:com.attach.dma.AttachDmaApplication"
+name = "AttachDmaApplication"
+kind = "spring-boot"
+module = "attach-dma"
+command = "java"
+debug-adapter = "java-debug"
+args = ["-Dspring.cloud.nacos.config.namespace=dev", "-cp", "${classpath}", "com.attach.dma.AttachDmaApplication", "--server.port=8081"]
+```
+
+* 只处理检测到的应用，**不动**你手写在该文件里的其它配置；
+* 同名的 `env`、`cwd`、`before-launch` 等字段原样保留，**只改需要改的那一行**：
+  注释、键的顺序、空行都不动，所以一次 Apply 的 diff 通常只有 `args` 一行；
+* 幂等：重复执行不会重复追加，第二次运行零改动。
+
+### 清理：删除已不存在的应用留下的配置
+
+模块改名/删除、主类移动之后，插件之前写下的配置会留在 `run.toml` 里，点开就启动失败。
+`jvmParams.pruneStale`（默认开）会在每次 Apply 时删掉这类表，**判定条件很窄**，必须同时满足：
+
+* `id` 以 `application:` 开头，且不在本次检测到的应用里；
+* 表本身是插件写的形态：`kind = "spring-boot"`、`command = "java"`、
+  `debug-adapter = "java-debug"`，且 `args` 里有 `-cp` 和 `${classpath}`。
+
+你自己写的配置（其它 id、其它 kind、手改过的命令行）不会被删。删除的 id 会写进报告。
+
+## 合并规则
+
+* **append（默认）**：配置里已有的值一个不动，只补它没有的开关。`-Xmx4g` 不会被 `-Xmx2g` 覆盖，
+  但缺的 `-Dnacos.namespace` 会补上；程序参数按选项名去重，不会重复。
+* **override**：同名开关（`-Xmx`、`-Dkey`、`-XX:Name`、`-javaagent:path`）用你的值替换，位置不变。
+* 两种模式都**幂等**，也都保持配置里原有的参数顺序。
+
+## 设置项
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `jvmParams.enabled` | `true` | 总开关 |
+| `jvmParams.vmOptions` | 空 | 加到每个配置上的 JVM 参数（一行，可带引号） |
+| `jvmParams.programArgs` | 空 | 加在主类之后的程序参数（一行） |
+| `jvmParams.mode` | `append` | `append` / `override` |
+| `jvmParams.pinToProject` | `true` | 执行时把参数固定到本项目（见下） |
+| `jvmParams.pruneStale` | `true` | 删除已不存在的应用留下的旧配置（见“清理”） |
+
+设置页只有这 6 项，代码里不再有「看不见也改不到」的隐藏键。
+
+## 作用域：默认固定到本项目
+
+OpenIDEA 插件的设置页**总是以 Global 打开**（IDE 没给插件指定默认作用域的接口），在设置页里填的值
+默认是全局的，容易一个手滑把每个工程都改了。
+
+本插件的处理：**每次执行命令时**（`pinToProject` 默认开启）把当前生效的 JVM 参数、程序参数、合并方式
+写进项目的 `.openidea/settings.toml`：
+
+```toml
+[plugins."muyiluop.jvm-default-parameters"]
+"jvmParams.vmOptions" = "-Dspring.cloud.nacos.config.namespace=dev"
+"jvmParams.programArgs" = ""
+"jvmParams.mode" = "append"
+```
+
+宿主读插件设置时优先读**项目层**，所以写进去之后本项目就固定了，改全局值不再影响它。
+控制开关（`enabled`、`pinToProject`）**不会**被固定：它们始终跟随全局，否则项目会把自己锁死。
+
+想重新跟随全局值：把 `jvmParams.pinToProject` 关掉，再删掉 `.openidea/settings.toml` 里
+`[plugins."muyiluop.jvm-default-parameters"]` 这一段。
+
+## 多语言
+
+界面文字（命令标题、设置项标题/说明）由宿主按 `locales/<语言>.json` 的对照表翻译：
+`zh.json`（简体）、`zh-CN.json`。运行时的提示与报告由 `src/text.rs` 按 `host::locale()` 输出中英文。
+要加语言：复制 `locales/zh.json` 改名翻译，键必须与 `plugin.toml` / `settings.schema.json` 的英文原文逐字一致。
+
+## 能力
+
+* `project.read`（必需）：读 `pom.xml` / `build.gradle{,.kts}` / 源码。
+* `project.write`（可选）：写 `.openidea/run.toml` 与 `.openidea/settings.toml`。第一次执行时 IDE 会问一次。
+
+没有 `process:*` 能力 —— 本插件不启动任何进程，只写文件。
+
+## 已知限制
+
+* **检测范围跟随 IDE**：宿主目前只把「构建里用了 Spring Boot 插件的模块」里的
+  `@SpringBootApplication` 主类列成 `java -cp` 启动项，所以插件也只覆盖这些；面向的是所有 JVM 应用的
+  参数注入，而不是 Spring 特有行为。
+* 检测规则（模块判定、最浅包优先、每模块 400 个源文件预算、Kotlin `fun main` 的文件 facade）与宿主
+  `crates/ide-run/src/detect.rs` 保持一致，id 才能对上；改检测逻辑时要两边一起改。
+* 改完参数后**再执行一次命令**即可；新增模块 / 新增启动类同理。
+* 删除模块或改主类后，旧的 `application:*` 配置由 `pruneStale` 自动清理（判定条件见“清理”一节）；关掉它则会保留，需要手工删。
+* `.openidea/run.toml` 里如果有跨多行的 `args` 数组、重复 id 或无法识别的表头，插件会**拒绝写入**并报错，
+  宁可不动也不写坏文件。
+
+## 安装
+
+### 用现成的插件包
+
+**A. 插件市场索引（能收到更新）**：`设置 › 插件` → 齿轮菜单 → **插件仓库…** → 「插件市场索引 URL：」填
+
+```text
+https://raw.githubusercontent.com/muyiluop/openidea-plugins/refs/heads/main/market/index.json
+```
+
+然后在 **插件市场** 标签页里安装。留空恢复默认官方市场。
+
+**B. 插件包文件**：下载 `release/muyiluop.jvm-default-parameters-0.7.0.oiplugin`，
+`设置 › 插件` → 齿轮菜单 → **从插件包文件安装…**（已签名，对话框会显示发布者 `muyiluop`）。
+
+**C. 解压 zip**：
+
+1. 下载仓库根目录的 `release/muyiluop.jvm-default-parameters-0.7.0.zip`。
+2. 解压到插件目录（得到一个 `muyiluop.jvm-default-parameters` 文件夹）：
+
+   ```text
+   Windows: %APPDATA%\ai.l0ng.openidea\plugins\
+   macOS:   ~/Library/Application Support/ai.l0ng.openidea/plugins/
+   Linux:   ~/.local/share/ai.l0ng.openidea/plugins/
+   ```
+
+3. IDE 里 `Settings › Plugins` 点 **Reload**，允许 `project.read`（和 `project.write`）。
+4. 分享就把 zip 原样发出去。
+
+### 从源码构建
+
+```bash
+cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+rustup target add wasm32-wasip2
+
+cd jvm-default-parameters        # 仓库里的插件目录
+cargo test                       # 核心逻辑（crates/jvm-params-core，78 个测试，无需 SDK）
+openidea-plugin build            # → dist/plugin.wasm
+openidea-plugin link             # 链进插件目录，然后 Settings › Plugins › Reload
+```
+
+本机实测：SDK `tag = "v0.1.39"`，`wasm32-wasip2` 组件 320,319 字节；`crates/jvm-params-core`
+`cargo test` 78 passed。打包（脚本在仓库根目录，对任意插件目录通用）：
+
+```powershell
+pwsh -File scripts/package.ps1 -Plugin jvm-default-parameters  # 测试 + 构建 + 打包
+pwsh -File scripts/package.ps1 -UseExistingWasm                 # 已有 dist/plugin.wasm 时只重打包
+```
+
+## 结构
+
+```text
+jvm-default-parameters/
+  plugin.toml              清单（API 1.3，两个命令，project.read/write）
+  settings.schema.json     设置界面（6 项）
+  locales/                 中英文对照表
+  src/lib.rs               SDK 适配层：读设置 → 扫描 → 写 run.toml / settings.toml
+  src/text.rs              运行时中英文字
+  crates/jvm-params-core/  可离线测试的核心逻辑
+    detect.rs              模块与 Spring Boot 插件判定（对齐宿主）
+    springboot.rs          @SpringBootApplication 主类检测（对齐宿主）
+    run_toml.rs            .openidea/run.toml 的读写与合并
+    project_settings.rs    .openidea/settings.toml 的项目级固定
+    settings.rs            6 个设置项
+    merge.rs / shell.rs    命令行参数解析与合并
+  dist/plugin.wasm         构建产物（忽略提交）
+```
+
+## License
+
+MIT
+
+## 发布
+
+签名包与市场索引怎么生成、怎么上架社区市场，见仓库根目录的 [docs/publishing.md](../docs/publishing.md)：
+`wsl -e bash scripts/publish.sh` 一条命令产出 `release/<id>-<version>.oiplugin` 并刷新 `market/index.json`。

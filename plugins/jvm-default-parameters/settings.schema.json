@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "properties": {
+    "jvmParams.enabled": {
+      "type": "boolean",
+      "title": "Enable JVM Default Parameters",
+      "description": "Master switch. When off, nothing is written: no .openidea/run.toml entry, no .openidea/settings.toml change.",
+      "default": true,
+      "group": "Parameters"
+    },
+    "jvmParams.vmOptions": {
+      "type": "string",
+      "title": "VM options",
+      "description": "The JVM options added to every launch configuration of the project, on one line. Quotes are allowed for values with spaces. Example: -Xmx2g -Xms512m -XX:+UseG1GC -Dfile.encoding=UTF-8 -Dspring.profiles.active=dev",
+      "default": "",
+      "group": "Parameters"
+    },
+    "jvmParams.programArgs": {
+      "type": "string",
+      "title": "Program arguments",
+      "description": "The application arguments added after the main class of every launch configuration, on one line. Leave empty to only inject JVM options. Example: --server.port=8081 --spring.profiles.active=dev",
+      "default": "",
+      "group": "Parameters"
+    },
+    "jvmParams.pinToProject": {
+      "type": "boolean",
+      "title": "Pin these values to this project",
+      "description": "On by default. Apply writes the values into this project's .openidea/settings.toml, which wins over the global values: changing the global setting afterwards no longer changes this project. The plugin's settings page always opens in the Global scope (the IDE offers no way for a plugin to choose), so this is what keeps a project safe. Turn it off to follow the global values again.",
+      "default": true,
+      "group": "Parameters"
+    },
+    "jvmParams.pruneStale": {
+      "type": "boolean",
+      "title": "Remove configurations of applications that are gone",
+      "description": "On by default. After a module is renamed or deleted, the configuration the plugin saved for it would stay in .openidea/run.toml and fail when started: Apply removes such tables. Only tables that carry the application: id and the java -cp ${classpath} command line this plugin writes are touched; configurations you wrote yourself are kept.",
+      "default": true,
+      "group": "Parameters"
+    },
+    "jvmParams.mode": {
+      "type": "string",
+      "title": "Merge mode",
+      "description": "append keeps every value a configuration already sets and only fills the gaps; override replaces the value of a JVM switch the configuration already sets. Both keep the order the configuration already has, and both are idempotent.",
+      "enum": ["append", "override"],
+      "default": "append",
+      "group": "Parameters"
+    }
+  }
+}

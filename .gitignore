@@ -1,0 +1,12 @@
+# 构建产物：每个插件自己的 target/、dist/（wasm 由 openidea-plugin build 生成）
+target/
+plugins/*/dist/*
+!plugins/*/dist/.gitkeep
+
+# 发布者私钥永远不进仓库（放在仓库外，例如 %USERPROFILE%\.openidea\keys\）
+*.key
+
+# 抓下来的文档原文
+docs/research/raw/
+
+.DS_Store

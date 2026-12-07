@@ -1,0 +1,20 @@
+{
+  "JVM Default Parameters": "JVM 默认参数",
+  "Adds your JVM options (-Xmx, -D, -XX) and program arguments to every launch configuration the IDE shows for the project: it saves the Spring Boot application configurations the IDE detects by itself into .openidea/run.toml with your parameters on the command line, so a multi-module or micro-service workspace is configured once instead of per configuration. The values are pinned to the project, so editing one project never changes another.": "把 JVM 参数（-Xmx、-D、-XX）和程序参数加到 IDE 为项目列出的每个启动配置上：IDE 自动识别出来的 Spring Boot 启动项会被写进 .openidea/run.toml，带上你的参数，多模块/微服务项目只需要配一次，不用每个配置手动改。参数会固定到本项目，改一个工程不会影响另一个工程。",
+  "JVM Parameters: Apply to All Launch Configurations": "JVM 参数：应用到所有启动配置",
+  "JVM Parameters: Preview": "JVM 参数：预览",
+  "JVM Parameters": "JVM 参数",
+  "Parameters": "参数",
+  "Enable JVM Default Parameters": "启用 JVM 默认参数",
+  "Master switch. When off, nothing is written: no .openidea/run.toml entry, no .openidea/settings.toml change.": "总开关。关掉之后什么都不写：不写 .openidea/run.toml，也不改 .openidea/settings.toml。",
+  "VM options": "JVM 参数（VM options）",
+  "The JVM options added to every launch configuration of the project, on one line. Quotes are allowed for values with spaces. Example: -Xmx2g -Xms512m -XX:+UseG1GC -Dfile.encoding=UTF-8 -Dspring.profiles.active=dev": "加到项目每个启动配置上的 JVM 参数，写在一行里。带空格的值可以加引号。示例：-Xmx2g -Xms512m -XX:+UseG1GC -Dfile.encoding=UTF-8 -Dspring.profiles.active=dev",
+  "Program arguments": "程序参数",
+  "The application arguments added after the main class of every launch configuration, on one line. Leave empty to only inject JVM options. Example: --server.port=8081 --spring.profiles.active=dev": "加到每个启动配置主类之后的程序参数，写在一行里。留空则只注入 JVM 参数。示例：--server.port=8081 --spring.profiles.active=dev",
+  "Pin these values to this project": "把这几个参数固定到本项目",
+  "On by default. Apply writes the values into this project's .openidea/settings.toml, which wins over the global values: changing the global setting afterwards no longer changes this project. The plugin's settings page always opens in the Global scope (the IDE offers no way for a plugin to choose), so this is what keeps a project safe. Turn it off to follow the global values again.": "默认开启。执行命令时会把这几项写进本项目的 .openidea/settings.toml，项目里的值优先于全局值：之后再改全局设置也不会影响本项目。插件的设置页总是以“全局”打开（IDE 没有给插件选择默认范围的接口），所以靠这个开关保护单个项目。关掉则重新跟随全局值。",
+  "Merge mode": "合并方式",
+  "append keeps every value a configuration already sets and only fills the gaps; override replaces the value of a JVM switch the configuration already sets. Both keep the order the configuration already has, and both are idempotent.": "append：保留配置里已有的值，只补齐缺的；override：覆盖配置里已有的同名 JVM 开关。两种方式都保持配置原来的顺序，并且重复执行结果不变。",
+  "Remove configurations of applications that are gone": "删除已不存在的应用对应的配置",
+  "On by default. After a module is renamed or deleted, the configuration the plugin saved for it would stay in .openidea/run.toml and fail when started: Apply removes such tables. Only tables that carry the application: id and the java -cp ${classpath} command line this plugin writes are touched; configurations you wrote yourself are kept.": "默认开启。模块改名或删除后，插件之前为它保存的配置会留在 .openidea/run.toml 里，点了会启动失败：执行命令时会删掉这些表。只动带 application: 前缀且命令行是插件写的 java -cp ${classpath} 形态的表，你自己写的配置不受影响。"
+}

@@ -1,0 +1,37 @@
+id = "muyiluop.jvm-default-parameters"
+name = "JVM Default Parameters"
+version = "0.7.0"
+description = "Adds your JVM options (-Xmx, -D, -XX) and program arguments to every launch configuration the IDE shows for the project: it saves the Spring Boot application configurations the IDE detects by itself into .openidea/run.toml with your parameters on the command line, so a multi-module or micro-service workspace is configured once instead of per configuration. The values are pinned to the project, so editing one project never changes another."
+authors = ["muyiluop"]
+license = "MIT"
+categories = ["tools"]
+icon = "icon.svg"
+engines.openidea = "^1.3"
+wasm = "dist/plugin.wasm"
+
+activation = [
+    "on-command:jvm-params.apply-run-files",
+    "on-command:jvm-params.preview",
+]
+
+[capabilities]
+# `project.read` reads the build files and sources that are scanned.
+# `project.write` is optional and is what makes the command do anything: the IDE
+# asks for it once, in Settings › Plugins, and without it the plugin can only
+# report what it would have written.
+required = ["project.read"]
+optional = ["project.write"]
+
+[contributes.settings]
+title = "JVM Default Parameters"
+schema = "settings.schema.json"
+
+[[contributes.commands]]
+id = "jvm-params.apply-run-files"
+title = "JVM Parameters: Apply to All Launch Configurations"
+category = "JVM Parameters"
+
+[[contributes.commands]]
+id = "jvm-params.preview"
+title = "JVM Parameters: Preview"
+category = "JVM Parameters"
