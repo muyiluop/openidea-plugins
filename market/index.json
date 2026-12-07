@@ -16,7 +16,7 @@
     {
       "id": "muyiluop.jvm-default-parameters",
       "name": "JVM Default Parameters",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "description": "Adds your JVM options (-Xmx, -D, -XX) and program arguments to every launch configuration the IDE shows for the project: it saves the Spring Boot application configurations the IDE detects by itself into .openidea/run.toml with your parameters on the command line, so a multi-module or micro-service workspace is configured once instead of per configuration. The values are pinned to the project, so editing one project never changes another.",
       "descriptionLocales": {
         "zh": "把 JVM 参数（-Xmx、-D、-XX）和程序参数加到 IDE 为项目列出的每个启动配置上：IDE 自动识别出来的 Spring Boot 启动项会被写进 .openidea/run.toml，带上你的参数，多模块/微服务项目只需要配一次，不用每个配置手动改。参数会固定到本项目，改一个工程不会影响另一个工程。",
@@ -26,8 +26,8 @@
         "muyiluop"
       ],
       "publisher": "muyiluop",
-      "download": "muyiluop.jvm-default-parameters-0.7.0.oiplugin",
-      "digest": "240a26c516fa4fbdbb5d426f529d0875cbfb4938bb7687674c0debacc6eda7a7",
+      "download": "muyiluop.jvm-default-parameters-0.8.0.oiplugin",
+      "digest": "ad134de7458f9bedd89cccb04a574079ccb48203077810d1934434d2116a4d9e",
       "capabilities": [
         "project.read",
         "project.write"

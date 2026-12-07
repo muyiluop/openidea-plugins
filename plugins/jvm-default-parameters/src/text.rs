@@ -68,6 +68,17 @@ impl Text {
         }
     }
 
+    /// Stale configurations were kept because the scan cannot be trusted.
+    pub fn skipped_prune(&self) -> String {
+        if self.zh {
+            "本次没有清理旧配置：没有读到任何构建文件，或扫描时有限制/读取失败。为避免误删，清理只在扫描完整时执行；确认项目正常后可再执行一次"
+                .to_string()
+        } else {
+            "stale configurations were left alone: no build file was read, or the scan hit a limit / failed to read something. Pruning only runs on a complete scan, so that it cannot delete configurations by mistake; run the command again once the project looks right"
+                .to_string()
+        }
+    }
+
     /// How many applications were found and how many tables changed.
     pub fn saved(&self, total: usize, changed: usize) -> String {
         if self.zh {

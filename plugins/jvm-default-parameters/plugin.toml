@@ -1,6 +1,6 @@
 id = "muyiluop.jvm-default-parameters"
 name = "JVM Default Parameters"
-version = "0.7.0"
+version = "0.8.0"
 description = "Adds your JVM options (-Xmx, -D, -XX) and program arguments to every launch configuration the IDE shows for the project: it saves the Spring Boot application configurations the IDE detects by itself into .openidea/run.toml with your parameters on the command line, so a multi-module or micro-service workspace is configured once instead of per configuration. The values are pinned to the project, so editing one project never changes another."
 authors = ["muyiluop"]
 license = "MIT"

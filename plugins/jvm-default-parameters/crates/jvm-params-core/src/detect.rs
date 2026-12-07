@@ -24,6 +24,55 @@ pub struct Files {
     pub gradle_builds: Vec<String>,
 }
 
+impl Files {
+    /// The same files with project-relative, `/`-separated paths.
+    ///
+    /// `Project::find_files` returns **absolute** paths (the SDK documents "as
+    /// absolute paths", and the host reports them that way in every released
+    /// version). Detection needs project-relative paths instead: the module of a
+    /// build file *is* its directory, and a module id has to match the host's, so
+    /// an absolute path would turn `/proj/attach-dma/pom.xml` into the module
+    /// `/proj/attach-dma` and never match a source file. Paths that are already
+    /// relative — a test [`Reader`], or a host that changes its mind — are kept.
+    pub fn relative_to(&self, root: &str) -> Files {
+        Files {
+            poms: self.poms.iter().filter_map(|path| relative_path(root, path)).collect(),
+            gradle_builds: self
+                .gradle_builds
+                .iter()
+                .filter_map(|path| relative_path(root, path))
+                .collect(),
+        }
+    }
+}
+
+/// `path` relative to the project `root`, `/`-separated; `None` when the path is
+/// absolute but not below `root` (nothing inside a project should be, so such an
+/// entry is dropped instead of being mistaken for a module directory).
+///
+/// Comparison is ASCII case-insensitive because Windows reports `C:\…` and
+/// `c:\…` interchangeably; `/` and `\` are treated alike for the same reason.
+pub fn relative_path(root: &str, path: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    if root.is_empty() {
+        return Some(path.trim_start_matches('/').to_string());
+    }
+    let path_lower = path.to_ascii_lowercase();
+    let root_lower = root.to_ascii_lowercase();
+    if path_lower == root_lower {
+        return Some(String::new());
+    }
+    if path_lower.starts_with(&root_lower) && path_lower.as_bytes().get(root.len()) == Some(&b'/') {
+        return Some(path[root.len() + 1..].to_string());
+    }
+    if path.starts_with('/') || (path.as_bytes().get(1) == Some(&b':') && path.as_bytes().get(2) == Some(&b'/')) {
+        return None;
+    }
+    Some(path.trim_start_matches("./").trim_start_matches('/').to_string())
+}
+
 /// One module of the build: a directory with a build file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {
@@ -226,5 +275,55 @@ mod tests {
         let project = detect("/p", &files(&["pom.xml", "a/pom.xml"], &["build.gradle"]), &reader);
         assert_eq!(project.modules.len(), 2, "the root build is counted once");
         assert!(project.modules.iter().all(|m| !m.spring_boot));
+    }
+
+    #[test]
+    fn absolute_paths_are_made_relative_to_the_project_root() {
+        assert_eq!(relative_path("/proj", "/proj/pom.xml").as_deref(), Some("pom.xml"));
+        assert_eq!(relative_path("/proj", "/proj/a/pom.xml").as_deref(), Some("a/pom.xml"));
+        assert_eq!(relative_path("/proj/", "/proj/a/b/build.gradle").as_deref(), Some("a/b/build.gradle"));
+        assert_eq!(relative_path("/proj", "/proj").as_deref(), Some(""));
+        // Windows: drive letter case and separators are not significant.
+        assert_eq!(relative_path(r"C:\work\proj", r"C:\work\proj\app\pom.xml").as_deref(), Some("app/pom.xml"));
+        assert_eq!(relative_path(r"c:/work/proj/", r"C:\work\proj\pom.xml").as_deref(), Some("pom.xml"));
+        // A path below another root, or outside the project, is dropped.
+        assert_eq!(relative_path("/proj", "/other/pom.xml"), None);
+        assert_eq!(relative_path("/proj", r"D:\elsewhere\pom.xml"), None);
+        // Already-relative paths (a test reader) and `./` prefixes are kept usable.
+        assert_eq!(relative_path("/proj", "a/pom.xml").as_deref(), Some("a/pom.xml"));
+        assert_eq!(relative_path("/proj", "./a/pom.xml").as_deref(), Some("a/pom.xml"));
+    }
+
+    #[test]
+    fn absolute_build_paths_detect_the_same_modules_as_relative_ones() {
+        // The host hands `find_files` results over as absolute paths; detection
+        // after `relative_to` has to agree with the relative control.
+        let reader = MapReader::new().with("pom.xml", "<project/>").with("attach-dma/pom.xml", BOOT_POM);
+        let relative = files(&["pom.xml", "attach-dma/pom.xml"], &[]);
+        let absolute = files(&["/proj/pom.xml", "/proj/attach-dma/pom.xml"], &[]).relative_to("/proj");
+        assert_eq!(absolute, relative);
+        let detected = detect("/proj", &absolute, &reader);
+        let dirs: Vec<&str> = detected.modules.iter().map(|m| m.dir.as_str()).collect();
+        assert_eq!(dirs, ["", "attach-dma"]);
+        assert!(detected.modules[1].spring_boot);
+    }
+
+    #[test]
+    fn absolute_source_paths_never_reach_a_module_so_they_are_made_relative() {
+        // What the bug looked like: without normalization, a source at
+        // `/proj/src/main/java/demo/App.java` cannot start with the module prefix
+        // `src/main/java/`, so a module that applies Spring Boot detects nothing.
+        let source = "package demo;\n\
+            @SpringBootApplication\n\
+            public class App { public static void main(String[] args) {} }\n";
+        let reader = MapReader::new().with("pom.xml", BOOT_POM).with("src/main/java/demo/App.java", source);
+        let detected = detect("/proj", &files(&["/proj/pom.xml"], &[]).relative_to("/proj"), &reader);
+
+        let absolute = vec!["/proj/src/main/java/demo/App.java".to_string()];
+        assert!(crate::springboot::apps(&detected, &absolute, &reader).is_empty());
+        let relative: Vec<String> =
+            absolute.iter().filter_map(|path| relative_path("/proj", path)).collect();
+        let apps = crate::springboot::apps(&detected, &relative, &reader);
+        assert_eq!(apps.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(), ["application:demo.App"]);
     }
 }

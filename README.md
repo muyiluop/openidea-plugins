@@ -5,7 +5,7 @@
 
 | 插件 | 作用 | 版本 | 安装 |
 | --- | --- | --- | --- |
-| [jvm-default-parameters](plugins/jvm-default-parameters/) | 给 IDE 列出的 JVM 启动配置统一追加 JVM 参数和程序参数：写进项目 `.openidea/run.toml`，直接覆盖自动识别出来的启动项，不用一个个手改；不绑定 Spring（profile 等写进参数即可），界面中英双语，参数默认锁定到本项目、只改需要改的那一行、自动清理已删除模块的旧配置 | 0.7.0 | [插件市场索引](#安装) · [.oiplugin](release/muyiluop.jvm-default-parameters-0.7.0.oiplugin) · [zip](release/muyiluop.jvm-default-parameters-0.7.0.zip) |
+| [jvm-default-parameters](plugins/jvm-default-parameters/) | 给 IDE 列出的 JVM 启动配置统一追加 JVM 参数和程序参数：写进项目 `.openidea/run.toml`，直接覆盖自动识别出来的启动项，不用一个个手改；不绑定 Spring（profile 等写进参数即可），界面中英双语，参数默认锁定到本项目、只改需要改的那一行、自动清理已删除模块的旧配置 | 0.8.0 | [插件市场索引](#安装) · [.oiplugin](release/muyiluop.jvm-default-parameters-0.8.0.oiplugin) · [zip](release/muyiluop.jvm-default-parameters-0.8.0.zip) |
 
 ## 安装
 
@@ -79,7 +79,7 @@ wsl -e bash scripts/publish.sh jvm-default-parameters /mnt/c/Users/attach/.openi
 （`%USERPROFILE%\.openidea\keys\muyiluop.key`），**不要提交**。两种分发方式（自建市场 / 上架社区市场）
 的完整说明见 [docs/publishing.md](docs/publishing.md)。
 
-多插件时 tag 按插件命名（`jvm-default-parameters-v0.7.0`），避免两个插件的 `v*` 撞车；一个仓库放多个插件
+多插件时 tag 按插件命名（`jvm-default-parameters-v0.8.0`），避免两个插件的 `v*` 撞车；一个仓库放多个插件
 是社区市场的常态做法，插件 id 与仓库无关，以后真要拆仓库也不影响已安装用户。
 
 ## 新增一个插件

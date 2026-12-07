@@ -52,11 +52,11 @@ openidea-plugin check .                      # 按安装时的规则校验清单
 openidea-plugin pack . \
   --key ~/.openidea/keys/muyiluop.key \
   --publisher muyiluop \
-  --out ../../release/muyiluop.jvm-default-parameters-0.7.0.oiplugin
+  --out ../../release/muyiluop.jvm-default-parameters-0.8.0.oiplugin
 cd ../../market && cp ../release/*.oiplugin .
 openidea-plugin index market/ --publisher muyiluop --name muyiluop \
   --key ~/.openidea/keys/muyiluop.key
-sha256sum market/muyiluop.jvm-default-parameters-0.7.0.oiplugin
+sha256sum market/muyiluop.jvm-default-parameters-0.8.0.oiplugin
 ```
 
 产物：
@@ -120,7 +120,7 @@ sha256sum market/muyiluop.jvm-default-parameters-0.7.0.oiplugin
 
 ### 步骤
 
-1. 在 GitHub 上给这个版本建一个 release（tag 用 `jvm-default-parameters-v0.7.0`），把 `release/muyiluop.jvm-default-parameters-0.7.0.oiplugin` 作为附件上传；记下它的 SHA-256。
+1. 在 GitHub 上给这个版本建一个 release（tag 用 `jvm-default-parameters-v0.8.0`），把 `release/muyiluop.jvm-default-parameters-0.8.0.oiplugin` 作为附件上传；记下它的 SHA-256。
 
    > 仓库里已经有这个 release 和附件，登记文件里的 `package` 就指向它：附件不会被覆盖，下载次数也会显示在市场上。想省掉 release，用 `raw.githubusercontent.com` 的固定地址也可以，SHA-256 一样能锁住内容。
 
@@ -141,8 +141,8 @@ sha256sum market/muyiluop.jvm-default-parameters-0.7.0.oiplugin
    suggest = ["pom.xml", "build.gradle", "build.gradle.kts"]   # 「建议为本项目安装」出现于这些文件存在的工程
 
    [[versions]]
-   version = "0.7.0"
-   package = "https://github.com/muyiluop/openidea-plugins/releases/download/jvm-default-parameters-v0.7.0/muyiluop.jvm-default-parameters-0.7.0.oiplugin"
+   version = "0.8.0"
+   package = "https://github.com/muyiluop/openidea-plugins/releases/download/jvm-default-parameters-v0.8.0/muyiluop.jvm-default-parameters-0.8.0.oiplugin"
    sha256 = "运行 scripts/publish.sh 打印的 SHA-256"
    ```
 
@@ -174,7 +174,7 @@ sha256sum market/muyiluop.jvm-default-parameters-0.7.0.oiplugin
 
 留在同一个仓库要守三条约定（本仓库已就绪）：
 
-1. **tag 按插件命名**：`jvm-default-parameters-v0.7.0`，别用裸 `v0.7.0`——两个插件各发各的版时 `v*` 会撞车。
+1. **tag 按插件命名**：`jvm-default-parameters-v0.8.0`，别用裸 `v0.8.0`——两个插件各发各的版时 `v*` 会撞车。
 2. **脚本按目录跑**：`package.ps1 -Plugin <目录>`、`publish.sh <目录>` 都不认识具体插件，多插件时循环即可：
 
    ```sh

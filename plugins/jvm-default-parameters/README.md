@@ -119,6 +119,11 @@ OpenIDEA 插件的设置页**总是以 Global 打开**（IDE 没给插件指定�
   参数注入，而不是 Spring 特有行为。
 * 检测规则（模块判定、最浅包优先、每模块 400 个源文件预算、Kotlin `fun main` 的文件 facade）与宿主
   `crates/ide-run/src/detect.rs` 保持一致，id 才能对上；改检测逻辑时要两边一起改。
+* 宿主的 `Project::find_files` 返回**绝对路径**（SDK 文档即如此），插件在 `find()` 里先按
+  `project.root()` 归一化成项目相对路径（`/` 分隔，Windows 盘符大小写/反斜杠都兼容），检测、主类匹配、
+  读取都用这一套路径。
+* 清理只在扫描可信时执行：设置开着、没有读取失败/达到上限、且检测到至少一个模块。扫描不完整时旧配置
+  原样保留，报告里会说明原因；一次改写绝不会把非空的 `run.toml` 变成空文件。
 * 改完参数后**再执行一次命令**即可；新增模块 / 新增启动类同理。
 * 删除模块或改主类后，旧的 `application:*` 配置由 `pruneStale` 自动清理（判定条件见“清理”一节）；关掉它则会保留，需要手工删。
 * `.openidea/run.toml` 里如果有跨多行的 `args` 数组、重复 id 或无法识别的表头，插件会**拒绝写入**并报错，
@@ -136,12 +141,12 @@ https://raw.githubusercontent.com/muyiluop/openidea-plugins/refs/heads/main/mark
 
 然后在 **插件市场** 标签页里安装。留空恢复默认官方市场。
 
-**B. 插件包文件**：下载 `release/muyiluop.jvm-default-parameters-0.7.0.oiplugin`，
+**B. 插件包文件**：下载 `release/muyiluop.jvm-default-parameters-0.8.0.oiplugin`，
 `设置 › 插件` → 齿轮菜单 → **从插件包文件安装…**（已签名，对话框会显示发布者 `muyiluop`）。
 
 **C. 解压 zip**：
 
-1. 下载仓库根目录的 `release/muyiluop.jvm-default-parameters-0.7.0.zip`。
+1. 下载仓库根目录的 `release/muyiluop.jvm-default-parameters-0.8.0.zip`。
 2. 解压到插件目录（得到一个 `muyiluop.jvm-default-parameters` 文件夹）：
 
    ```text
@@ -160,13 +165,13 @@ cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin 
 rustup target add wasm32-wasip2
 
 cd jvm-default-parameters        # 仓库里的插件目录
-cargo test                       # 核心逻辑（crates/jvm-params-core，78 个测试，无需 SDK）
+cargo test                       # 核心逻辑（crates/jvm-params-core，82 个测试，无需 SDK）
 openidea-plugin build            # → dist/plugin.wasm
 openidea-plugin link             # 链进插件目录，然后 Settings › Plugins › Reload
 ```
 
-本机实测：SDK `tag = "v0.1.39"`，`wasm32-wasip2` 组件 320,319 字节；`crates/jvm-params-core`
-`cargo test` 78 passed。打包（脚本在仓库根目录，对任意插件目录通用）：
+本机实测：SDK `tag = "v0.1.39"`，`wasm32-wasip2` 组件 325,763 字节；`crates/jvm-params-core`
+`cargo test` 82 passed，另有 3 个跑在 SDK `MockHost` 上的命令级测试。打包（脚本在仓库根目录，对任意插件目录通用）：
 
 ```powershell
 pwsh -File scripts/package.ps1 -Plugin jvm-default-parameters  # 测试 + 构建 + 打包

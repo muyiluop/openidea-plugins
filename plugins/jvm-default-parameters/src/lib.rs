@@ -126,7 +126,10 @@ fn apply(ctx: &Invocation, text: &Text) -> Result<String, Error> {
 
     // 1. The configurations the run dialog lists, minus the ones for applications
     //    that are gone (a renamed module would otherwise keep a broken entry).
-    let (saved, pruned) = match save_run_toml(&project, &entries, &defaults) {
+    //    Deleting is only safe when the scan is trustworthy: see
+    //    `run_toml::prune_allowed`, which also covers an empty scan.
+    let prune = run_toml::prune_allowed(defaults.prune_stale, scan.modules, &scan.problems);
+    let (saved, pruned) = match save_run_toml(&project, &entries, &defaults, prune) {
         Ok(result) => result,
         Err(err) => {
             failures.push(err.to_string());
@@ -136,6 +139,8 @@ fn apply(ctx: &Invocation, text: &Text) -> Result<String, Error> {
     report.push_str(&format!("{}\n", text.saved(scan.apps.len(), saved)));
     if !pruned.is_empty() {
         report.push_str(&format!("{}\n", text.pruned(&pruned)));
+    } else if defaults.prune_stale && !prune {
+        report.push_str(&format!("{}\n", text.skipped_prune()));
     }
 
     // 2. Pin the values to this project: the settings page opens in the global
@@ -207,6 +212,9 @@ fn settings_of(project: &Project, text: &Text) -> Result<(String, Defaults), Err
 /// Everything the two commands look at, scanned once.
 struct Scan {
     apps: Vec<springboot::App>,
+    /// Modules the build was split into; `0` means detection found no build file
+    /// at all, which is also what an incomplete scan looks like.
+    modules: usize,
     /// Paths that could not be listed, and lists that hit a limit.
     problems: Vec<String>,
 }
@@ -214,10 +222,10 @@ struct Scan {
 fn scan(project: &Project, root: &str, text: &Text) -> Scan {
     let mut problems = Vec::new();
     let files = Files {
-        poms: find(project, "**/pom.xml", BUILD_FILE_LIMIT, &mut problems, text),
+        poms: find(project, root, "**/pom.xml", BUILD_FILE_LIMIT, &mut problems, text),
         gradle_builds: {
-            let mut builds = find(project, "**/build.gradle", BUILD_FILE_LIMIT, &mut problems, text);
-            builds.extend(find(project, "**/build.gradle.kts", BUILD_FILE_LIMIT, &mut problems, text));
+            let mut builds = find(project, root, "**/build.gradle", BUILD_FILE_LIMIT, &mut problems, text);
+            builds.extend(find(project, root, "**/build.gradle.kts", BUILD_FILE_LIMIT, &mut problems, text));
             builds
         },
     };
@@ -225,21 +233,23 @@ fn scan(project: &Project, root: &str, text: &Text) -> Scan {
     let modules = detect::detect(root, &files, &reader);
     let mut sources = Vec::new();
     for glob in springboot::source_globs() {
-        sources.extend(find(project, glob, SOURCE_LIMIT, &mut problems, text));
+        sources.extend(find(project, root, glob, SOURCE_LIMIT, &mut problems, text));
     }
     sources.sort();
     sources.dedup();
     let apps = springboot::apps(&modules, &sources, &reader);
-    Scan { apps, problems }
+    Scan { apps, modules: modules.modules.len(), problems }
 }
 
 /// Writes the detected applications into `.openidea/run.toml`, keeping the
-/// tables the user wrote there, and removes the tables of applications that are
-/// gone. Returns how many tables changed and which ids were pruned.
+/// tables the user wrote there, and — only when `prune` says the scan can be
+/// trusted — removes the tables of applications that are gone. Returns how many
+/// tables changed and which ids were pruned.
 fn save_run_toml(
     project: &Project,
     entries: &[run_toml::Entry],
     defaults: &Defaults,
+    prune: bool,
 ) -> Result<(usize, Vec<String>), Error> {
     let existing = if project.exists(run_toml::RUN_TOML).unwrap_or(false) {
         project
@@ -250,7 +260,7 @@ fn save_run_toml(
     };
     let (text, changed) = run_toml::upsert(&existing, entries, defaults)
         .map_err(|err| Error::Failed(format!("{}: {err}", run_toml::RUN_TOML)))?;
-    let (text, pruned) = if defaults.prune_stale {
+    let (text, pruned) = if prune {
         run_toml::prune_stale(&text, entries)
             .map_err(|err| Error::Failed(format!("{}: {err}", run_toml::RUN_TOML)))?
     } else {
@@ -258,6 +268,15 @@ fn save_run_toml(
     };
     if changed == 0 && pruned.is_empty() {
         return Ok((0, pruned));
+    }
+    // Last line of defence: a rewrite that would leave nothing must never replace
+    // a file that had something in it. Losing the user's launch configurations is
+    // worse than leaving a stale entry behind.
+    if text.trim().is_empty() && !existing.trim().is_empty() {
+        return Err(Error::Failed(format!(
+            "{}: refusing to replace a non-empty file with an empty one",
+            run_toml::RUN_TOML
+        )));
     }
     project
         .write_file(run_toml::RUN_TOML, &text)
@@ -301,13 +320,24 @@ impl SettingsSource for HostSettings {
 /// Lists project files for `glob`; an error or a reached limit becomes a problem
 /// the report shows, so "found nothing" is never silently indistinguishable from
 /// "could not read".
-fn find(project: &Project, glob: &str, limit: u32, problems: &mut Vec<String>, text: &Text) -> Vec<String> {
+///
+/// The host answers `find_files` with **absolute** paths, while detection and the
+/// `Reader` work on project-relative ones, so every path is made relative here,
+/// once, before anything looks at it.
+fn find(
+    project: &Project,
+    root: &str,
+    glob: &str,
+    limit: u32,
+    problems: &mut Vec<String>,
+    text: &Text,
+) -> Vec<String> {
     match project.find_files(glob, limit) {
         Ok(paths) => {
             if paths.len() as u32 >= limit {
                 problems.push(text.truncated(glob, limit));
             }
-            paths
+            paths.iter().filter_map(|path| detect::relative_path(root, path)).collect()
         }
         Err(err) => {
             problems.push(format!("{glob}: {err}"));
@@ -329,3 +359,87 @@ impl Reader for ProjectReader<'_> {
 
 // Plugin API 1.3: no optional exports.
 register_plugin!(JvmParams);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openidea_plugin::mock::MockHost;
+
+    const POM: &str = "<project><build><plugins><plugin>\
+        <artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>";
+
+    const APP: &str = "package demo;\n\
+        @SpringBootApplication\n\
+        public class App { public static void main(String[] args) {} }\n";
+
+    /// A project laid out the way the host reports it: `find_files` answers with
+    /// absolute paths (`/review-jvm/pom.xml`), as the SDK documents.
+    fn project(root: &str) -> MockHost {
+        let mock = MockHost::install().with_capabilities(&["project.read", "project.write"]);
+        mock.set_project_root(Some(root));
+        mock
+    }
+
+    fn run_command(mock: &MockHost, command: &str) -> String {
+        let invocation = mock.invocation();
+        match JvmParams.run_command(command, &invocation, None) {
+            Ok(text) => text.unwrap_or_default(),
+            Err(err) => panic!("{command} failed: {err:?}"),
+        }
+    }
+
+    fn read_run_toml(mock: &MockHost) -> String {
+        let invocation = mock.invocation();
+        let project = invocation.project().expect("a project");
+        project.read_file(run_toml::RUN_TOML).unwrap_or_default()
+    }
+
+    #[test]
+    fn preview_detects_an_application_from_absolute_host_paths() {
+        let mock = project("/review-jvm");
+        mock.add_file("pom.xml", POM);
+        mock.add_file("src/main/java/demo/App.java", APP);
+        mock.set_setting("jvmParams.vmOptions", "\"-Xmx2g\"");
+
+        let report = run_command(&mock, PREVIEW_COMMAND);
+
+        assert!(report.contains("application:demo.App"), "preview said:\n{report}");
+    }
+
+    #[test]
+    fn apply_writes_the_application_found_through_absolute_paths() {
+        let mock = project("/review-jvm");
+        mock.add_file("pom.xml", POM);
+        mock.add_file("src/main/java/demo/App.java", APP);
+        mock.set_setting("jvmParams.vmOptions", "\"-Xmx2g\"");
+
+        run_command(&mock, APPLY_COMMAND);
+        let text = read_run_toml(&mock);
+
+        assert!(text.contains(r#"id = "application:demo.App""#), "run.toml:\n{text}");
+        assert!(text.contains("-Xmx2g"), "run.toml:\n{text}");
+        // A build at the project root has no module, so the field is not written.
+        assert!(!text.contains("module = "), "run.toml:\n{text}");
+    }
+
+    #[test]
+    fn a_failed_scan_never_empties_an_existing_run_toml() {
+        // No build file at all: detection finds no module, which is also what a
+        // scan that went wrong looks like. The saved configuration must survive.
+        let mock = project("/review-jvm");
+        let existing = "[[configurations]]\n\
+            id = \"application:demo.App\"\n\
+            name = \"App\"\n\
+            kind = \"spring-boot\"\n\
+            command = \"java\"\n\
+            debug-adapter = \"java-debug\"\n\
+            args = [\"-cp\", \"${classpath}\", \"demo.App\"]\n";
+        mock.add_file(".openidea/run.toml", existing);
+        mock.set_setting("jvmParams.vmOptions", "\"-Xmx2g\"");
+
+        let report = run_command(&mock, APPLY_COMMAND);
+
+        assert_eq!(read_run_toml(&mock), existing, "report:\n{report}");
+        assert!(report.contains("application:demo.App") || !report.contains("removed"), "report:\n{report}");
+    }
+}

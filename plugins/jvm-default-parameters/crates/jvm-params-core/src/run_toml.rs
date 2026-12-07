@@ -165,6 +165,19 @@ pub fn prune_stale(text: &str, entries: &[Entry]) -> Result<(String, Vec<String>
     Ok((render(kept, Vec::new(), newline), removed))
 }
 
+/// Whether stale configurations may be deleted.
+///
+/// Pruning is the only destructive thing this plugin does, and "stale" is defined
+/// by detection alone, so it runs only when the scan is trustworthy: the setting
+/// is on, every glob was listed without hitting a limit (`problems` is empty) and
+/// the project did show at least one module. A scan that produced nothing at all
+/// is far more likely to have failed than to describe a project whose
+/// applications were all deleted, and launch configurations the user had
+/// customised are not recoverable once deleted.
+pub fn prune_allowed(enabled: bool, modules: usize, problems: &[String]) -> bool {
+    enabled && problems.is_empty() && modules > 0
+}
+
 /// The newline the file uses, so a rewrite of a CRLF file does not mix styles.
 fn newline_of(text: &str) -> &'static str {
     if text.contains("\r\n") {
@@ -895,5 +908,19 @@ mod tests {
         let (pruned, removed) = prune_stale(&text, &entries(&[app()], &defaults)).expect("prune");
         assert!(removed.is_empty());
         assert_eq!(pruned, text, "a no-op prune must not touch the file");
+    }
+
+    #[test]
+    fn pruning_needs_a_trustworthy_scan() {
+        let clean: Vec<String> = Vec::new();
+        // Enabled, modules detected, nothing went wrong: the one case that prunes.
+        assert!(prune_allowed(true, 3, &clean));
+        // Disabled by the setting.
+        assert!(!prune_allowed(false, 3, &clean));
+        // No module at all: a project with build files of its own always has one,
+        // so this is a failed or empty scan, not "every application was deleted".
+        assert!(!prune_allowed(true, 0, &clean));
+        // A glob that failed or hit its limit means detection is incomplete.
+        assert!(!prune_allowed(true, 3, &["**/pom.xml: denied".to_string()]));
     }
 }

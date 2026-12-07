@@ -1,6 +1,6 @@
 [package]
 name = "openidea-plugin-jvm-params"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.85"
 description = "JVM Default Parameters: adds JVM options and program arguments to every launch configuration the IDE lists"
