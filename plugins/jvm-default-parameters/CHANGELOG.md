@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.9.0 — 自动自愈的派生缓存，多行设置框
+
+针对「写进 `.openidea/run.toml` 的配置被清理/覆盖就失效」的问题，这一版把该文件明确降级为**派生缓存**：
+
+* **自动重建**：`activation` 增加 `on-startup-finished`、`on-event:files-changed`、`on-event:editor-focused`。
+  IDE 启动、`run.toml` 被删除或被改写（包括 IDE 自己的运行配置编辑器整表保存）、`pom.xml` /
+  `build.gradle(.kts)` / 项目设置变化时，插件重新扫描并写入；重复执行零改动，写入前仍然做
+  「非空文件不会被写成空」的保护。
+* **工程句柄从事件路径反查**：后台激活没有窗口，`host::projects()` 在部分时机返回空，
+  导致「删掉 run.toml / 改设置」都不会重建。现在订阅 `files-changed`、`editor-focused`、`scheduled`，
+  用事件里的文件路径经 `host::project_of(path)` 拿到工程句柄，再加 `on-schedule:60` 兜底；
+  每个事件只做一次廉价的 `run.toml` 检查，缺文件或缺少任一配置项才重新扫描。
+* **判断过期要看全部参数**：之前只比较第一个 VM 参数，`-Xms512M` 相同而后面参数不同（全局 vs 项目）
+  会被误判为最新；现在所有 VM/程序参数都必须出现在文件里，否则重建。
+* **写完让 IDE 重新加载运行配置**：插件写 `run.toml` 时 IDE 前端不会自动发现（它只在文件系统事件或
+  「运行配置已变化」事件后重读）。现在声明 `[[contributes.runConfigurations]]` 并在写入后调用
+  `host::refresh_run_configurations`，IDE 会重列配置并通知前端，已打开的 Run 对话框/服务面板直接生效，
+  不需要再进一次设置或重启工程。为此插件 API 提升到 **^1.24**（OpenIDEA 0.1.61+）。
+* **修正设置项翻译**：`pruneStale` 的英文说明与 `locales/zh*.json` 的键差了一个词，界面上回退成了英文。
+* **版本门槛**：`engines.openidea = "^1.24"`（需要 OpenIDEA 0.1.61+），低版本 IDE 会在安装时直接拒绝；
+  运行时再检查一次 `Context.api_version`，用开发链接方式加载到旧 IDE 时给出警告并停止工作，避免
+  「装上了但不管用」。
+* **新增 `events` 必需能力**：只用来接收 `files-changed`，不订阅其它事件。
+* **移除 `pinToProject`**：0.1.61 的 IDE 自己按项目保存插件设置；旧实现往 `.openidea/settings.toml`
+  追加 `[plugins."…"]` 表，而 IDE 写的是内联 `plugins = { … }`，叠加后是非法 TOML（已用 tomllib 复现
+  `Cannot declare … twice`）。这一版彻底不再写 `settings.toml`。
+* **设置框支持多行**：`vmOptions` / `programArgs` 改为多行文本框，参数一行一个或写在一行都可以
+  （拆分逻辑本来就按空白切分，含换行）。
+* **参数按项目生效**：后台自动应用没有窗口，宿主的 `settings.get` 只会返回**全局**值，于是生成的
+  `run.toml` 用的是全局参数。现在插件先读项目自己的 `.openidea/settings.toml`
+  （`[plugins."<id>"]` 与 IDE 的内联 `plugins = { … }` 两种写法都支持），缺的键才回退到全局，
+  所以在设置页里按项目填的参数会被真正用上。
+* **0 条结果不再假装成功**：通知改为 Warning，并说明检测到多少模块/启动类；配置已经是最新时提示
+  「本次没有改动」。
+* 测试：SDK `MockHost` 上 4 个公开用例，含「运行中删除 `run.toml` 后自动重建」；核心 crate 82 passed。
+
 ## 0.8.0 — 修掉「宿主给的是绝对路径」导致的检测失效与误删配置
 
 社区市场审阅（[l0ng-ai/openidea-plugins#529](https://github.com/l0ng-ai/openidea-plugins/pull/529)）指出的 P2：

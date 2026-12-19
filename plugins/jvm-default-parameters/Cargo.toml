@@ -18,10 +18,10 @@ exclude = ["crates/jvm-params-core"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# The SDK to build against. `v0.1.39` is the newest release and the one matching
-# the shipped IDE's plugin API 1.3.0 — see `plugin.toml`'s
-# `engines.openidea = "^1.3"`.
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.39" }
+# The SDK to build against: `v0.1.61` ships plugin API 1.24, which the automatic
+# re-list of run configurations needs (`host::refresh_run_configurations`) — see
+# `plugin.toml`'s `engines.openidea = "^1.24"`.
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }
 jvm-params-core = { path = "crates/jvm-params-core" }
 
 [profile.release]

@@ -17,8 +17,6 @@ pub const KEY_VM_OPTIONS: &str = "jvmParams.vmOptions";
 pub const KEY_PROGRAM_ARGS: &str = "jvmParams.programArgs";
 /// How to combine the defaults with parameters that already exist.
 pub const KEY_MODE: &str = "jvmParams.mode";
-/// Whether Apply pins the values into the project's `.openidea/settings.toml`.
-pub const KEY_PIN_TO_PROJECT: &str = "jvmParams.pinToProject";
 /// Whether Apply removes configurations of applications that no longer exist.
 pub const KEY_PRUNE_STALE: &str = "jvmParams.pruneStale";
 
@@ -29,7 +27,6 @@ pub fn key_names() -> Vec<&'static str> {
         KEY_VM_OPTIONS,
         KEY_PROGRAM_ARGS,
         KEY_MODE,
-        KEY_PIN_TO_PROJECT,
         KEY_PRUNE_STALE,
     ]
 }
@@ -50,8 +47,6 @@ pub struct Defaults {
     pub program_args: Vec<String>,
     /// How to combine the defaults with parameters that already exist.
     pub mode: Mode,
-    /// Whether Apply writes the values into `<project>/.openidea/settings.toml`.
-    pub pin_to_project: bool,
     /// Whether Apply removes saved configurations of applications that are gone.
     pub prune_stale: bool,
     /// Problems found while reading the settings, shown once as a warning.
@@ -72,7 +67,6 @@ impl Defaults {
             vm_options: Vec::new(),
             program_args: Vec::new(),
             mode: Mode::Append,
-            pin_to_project: true,
             prune_stale: true,
             warnings: Vec::new(),
         }
@@ -112,8 +106,7 @@ pub fn load<S: SettingsSource + ?Sized>(source: &S) -> Defaults {
         vm_options: read_args(source, KEY_VM_OPTIONS, &mut warnings),
         program_args: read_args(source, KEY_PROGRAM_ARGS, &mut warnings),
         mode: read_mode(source, KEY_MODE, base.mode, &mut warnings),
-        pin_to_project: read_bool(source, KEY_PIN_TO_PROJECT, base.pin_to_project, &mut warnings),
-        prune_stale: read_bool(source, KEY_PRUNE_STALE, base.prune_stale, &mut warnings),
+            prune_stale: read_bool(source, KEY_PRUNE_STALE, base.prune_stale, &mut warnings),
         warnings,
     }
 }
@@ -250,7 +243,6 @@ mod tests {
         assert!(defaults.vm_options.is_empty());
         assert!(defaults.program_args.is_empty());
         assert_eq!(defaults.mode, Mode::Append);
-        assert!(defaults.pin_to_project);
         assert!(defaults.warnings.is_empty());
         assert!(!defaults.has_parameters());
     }
@@ -282,11 +274,9 @@ mod tests {
     fn reads_booleans_in_every_shape() {
         let source = Fake::new(&[
             (KEY_ENABLED, "false"),
-            (KEY_PIN_TO_PROJECT, "\"off\""),
         ]);
         let defaults = load(&source);
         assert!(!defaults.enabled);
-        assert!(!defaults.pin_to_project);
     }
 
     #[test]

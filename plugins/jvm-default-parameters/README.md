@@ -4,7 +4,10 @@
 不用再一个个手动编辑启动配置。参数与 Spring 无关：只要是 JVM 应用，`-Dspring.profiles.active=dev`
 这类值直接写在 VM options 或程序参数里就行，插件不认识任何框架概念。
 
-> 插件 id：`muyiluop.jvm-default-parameters` · 插件 API `^1.3`（OpenIDEA v0.1.39 可用）
+> 插件 id：`muyiluop.jvm-default-parameters` · 插件 API `^1.24`（OpenIDEA v0.1.61 及以上；更早的 IDE 用 0.8.0）
+
+> 安装时会校验 `engines.openidea`：低于 0.1.61 的 IDE 会直接拒绝安装 0.9.0（用开发链接方式加载时，
+> 插件启动也会提示并停止工作）。旧版本 IDE 请在设置 › 插件里安装 0.8.0。
 
 ## 它解决什么问题
 
@@ -17,8 +20,9 @@
 
 1. `Settings › Plugins › JVM Default Parameters` 里填 `VM options`（例如
    `-Dspring.cloud.nacos.config.namespace=dev`）和/或 `程序参数`。
-2. 命令面板执行 **JVM 参数：应用到所有启动配置**。
-3. 打开运行对话框，直接启动即可。
+2. 插件会自动把参数写进 `.openidea/run.toml`：IDE 启动、文件被删除/被改写、设置或构建文件变化时都会重新应用，
+   不需要手动执行命令；写完后还会让 IDE 重新列一遍运行配置，已打开的 Run 对话框/服务面板会直接刷新。
+3. 打开运行对话框，直接启动即可。也可以随时手动执行 **JVM 参数：应用到所有启动配置**。
 
 只想看会写什么：执行 **JVM 参数：预览**（不写任何文件）。
 
@@ -27,7 +31,9 @@
 | 文件 | 作用 |
 | --- | --- |
 | `.openidea/run.toml` | 为每个检测到的启动类保存一条与 IDE 同 id 的配置，命令行带上你的参数 |
-| `.openidea/settings.toml` | 把这几个参数固定到本项目（见下面“作用域”一节），之后全局值改不动它 |
+
+这个文件是**派生缓存**：插件在 IDE 启动、`run.toml` 被删除或被改写、设置/构建文件变化时自动重建，
+所以 `git clean`、切分支、或 IDE 自己的配置编辑器覆盖都不会让参数永久丢失。
 
 生成的一条长这样（和 IDE 自己的导入器写法一致，`${classpath}` 由 IDE 启动前解析）：
 
@@ -70,34 +76,24 @@ args = ["-Dspring.cloud.nacos.config.namespace=dev", "-cp", "${classpath}", "com
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `jvmParams.enabled` | `true` | 总开关 |
-| `jvmParams.vmOptions` | 空 | 加到每个配置上的 JVM 参数（一行，可带引号） |
-| `jvmParams.programArgs` | 空 | 加在主类之后的程序参数（一行） |
+| `jvmParams.vmOptions` | 空 | 加到每个配置上的 JVM 参数（多行文本框，一行一个或写在一行，可带引号） |
+| `jvmParams.programArgs` | 空 | 加在主类之后的程序参数（多行文本框） |
 | `jvmParams.mode` | `append` | `append` / `override` |
-| `jvmParams.pinToProject` | `true` | 执行时把参数固定到本项目（见下） |
 | `jvmParams.pruneStale` | `true` | 删除已不存在的应用留下的旧配置（见“清理”） |
 
-设置页只有这 6 项，代码里不再有「看不见也改不到」的隐藏键。
+设置页只有这 5 项，代码里不再有「看不见也改不到」的隐藏键。
 
-## 作用域：默认固定到本项目
+## 作用域
 
-OpenIDEA 插件的设置页**总是以 Global 打开**（IDE 没给插件指定默认作用域的接口），在设置页里填的值
-默认是全局的，容易一个手滑把每个工程都改了。
+OpenIDEA 0.1.61 起，插件设置页在打开工程时按**项目级**保存到 `.openidea/settings.toml`，
+所以不同工程可以各配一套参数。更早的 IDE 只写全局设置，那时所有工程共用一份值。
 
-本插件的处理：**每次执行命令时**（`pinToProject` 默认开启）把当前生效的 JVM 参数、程序参数、合并方式
-写进项目的 `.openidea/settings.toml`：
+插件读设置时**先读项目层**（自己解析 `.openidea/settings.toml` 的 `[plugins."…"]` 表或 IDE 写的
+内联 `plugins = { … }` 表），项目层没有的键才回退到全局。这样后台自动应用（没有窗口、宿主只返回
+全局值）也能拿到项目自己的参数。
 
-```toml
-[plugins."muyiluop.jvm-default-parameters"]
-"jvmParams.vmOptions" = "-Dspring.cloud.nacos.config.namespace=dev"
-"jvmParams.programArgs" = ""
-"jvmParams.mode" = "append"
-```
-
-宿主读插件设置时优先读**项目层**，所以写进去之后本项目就固定了，改全局值不再影响它。
-控制开关（`enabled`、`pinToProject`）**不会**被固定：它们始终跟随全局，否则项目会把自己锁死。
-
-想重新跟随全局值：把 `jvmParams.pinToProject` 关掉，再删掉 `.openidea/settings.toml` 里
-`[plugins."muyiluop.jvm-default-parameters"]` 这一段。
+本插件不再改写 `settings.toml`：写它的项目层是 IDE 自己的职责，插件之前那套「追加 `[plugins."…"]` 表」
+的做法在 IDE 已经写入内联 `plugins = { … }` 时会把文件写坏（非法 TOML），0.9.0 起已移除。
 
 ## 多语言
 
@@ -108,7 +104,8 @@ OpenIDEA 插件的设置页**总是以 Global 打开**（IDE 没给插件指定�
 ## 能力
 
 * `project.read`（必需）：读 `pom.xml` / `build.gradle{,.kts}` / 源码。
-* `project.write`（可选）：写 `.openidea/run.toml` 与 `.openidea/settings.toml`。第一次执行时 IDE 会问一次。
+* `events`（必需）：接收 `files-changed`，在 `run.toml` 被删除/覆盖或构建文件变化时自动重建。
+* `project.write`（可选）：写 `.openidea/run.toml`。第一次执行时 IDE 会问一次。
 
 没有 `process:*` 能力 —— 本插件不启动任何进程，只写文件。
 
@@ -185,13 +182,13 @@ jvm-default-parameters/
   plugin.toml              清单（API 1.3，两个命令，project.read/write）
   settings.schema.json     设置界面（6 项）
   locales/                 中英文对照表
-  src/lib.rs               SDK 适配层：读设置 → 扫描 → 写 run.toml / settings.toml
+src/lib.rs               SDK 适配层：读设置 → 扫描 → 自动/手动写 run.toml
   src/text.rs              运行时中英文字
   crates/jvm-params-core/  可离线测试的核心逻辑
     detect.rs              模块与 Spring Boot 插件判定（对齐宿主）
     springboot.rs          @SpringBootApplication 主类检测（对齐宿主）
     run_toml.rs            .openidea/run.toml 的读写与合并
-    project_settings.rs    .openidea/settings.toml 的项目级固定
+project_settings.rs    （保留的历史代码，0.9.0 起不再调用）
     settings.rs            6 个设置项
     merge.rs / shell.rs    命令行参数解析与合并
   dist/plugin.wasm         构建产物（忽略提交）

@@ -40,6 +40,19 @@ impl Text {
         }
     }
 
+    /// The IDE is older than the plugin API this version needs.
+    pub fn needs_newer_ide(&self, version: &str) -> String {
+        if self.zh {
+            format!(
+                "本版本需要 OpenIDEA 0.1.61 及以上（插件 API 1.24），当前是 {version}。请在 Settings › Plugins 里改装 0.8.0（兼容旧版），或升级 IDE"
+            )
+        } else {
+            format!(
+                "this version needs OpenIDEA 0.1.61 or newer (plugin API 1.24); this IDE is {version}. Install 0.8.0 from Settings › Plugins for older IDEs, or update the IDE"
+            )
+        }
+    }
+
     /// The master switch is off.
     pub fn disabled(&self) -> String {
         if self.zh {
@@ -127,25 +140,6 @@ impl Text {
         }
     }
 
-    /// Values were pinned into the project's own settings file.
-    pub fn pinned(&self) -> String {
-        if self.zh {
-            "已把这几个参数固定到本项目（.openidea/settings.toml），以后改全局设置不会影响本项目".to_string()
-        } else {
-            "pinned these values to this project (.openidea/settings.toml): later global edits no longer reach it"
-                .to_string()
-        }
-    }
-
-    /// The project pinning was skipped because the setting is off.
-    pub fn pinning_off(&self) -> String {
-        if self.zh {
-            "未固定到本项目（`pinToProject` 已关闭），当前用的是全局配置".to_string()
-        } else {
-            "not pinned to this project (`pinToProject` is off): the global values are in effect".to_string()
-        }
-    }
-
     /// What to do after writing.
     pub fn next(&self) -> String {
         if self.zh {
@@ -193,22 +187,34 @@ impl Text {
         }
     }
 
-    /// Nothing could be written at all.
-    pub fn nothing_written(&self, failures: usize) -> String {
+    /// The summary notification after a successful run.
+    pub fn done(&self, saved: usize) -> String {
         if self.zh {
-            format!("没能写入任何配置（{failures} 个错误）")
+            format!("已写入 {saved} 条运行配置")
         } else {
-            format!("could not write any configuration ({failures} failure(s))")
+            format!("{saved} run configuration(s) written")
         }
     }
 
-    /// The summary notification after a successful run.
-    pub fn done(&self, saved: usize, pinned: bool) -> String {
-        match (self.zh, pinned) {
-            (true, true) => format!("已写入 {saved} 条运行配置，并把参数固定到本项目"),
-            (true, false) => format!("已写入 {saved} 条运行配置"),
-            (false, true) => format!("{saved} run configuration(s) written and pinned to this project"),
-            (false, false) => format!("{saved} run configuration(s) written"),
+    /// Nothing was detected, so nothing could be written.
+    pub fn no_applications_found(&self, found: usize, modules: usize) -> String {
+        if self.zh {
+            format!(
+                "没有可写入的启动配置：检测到 {modules} 个模块、{found} 个 Spring Boot 启动类。请确认是 Maven/Gradle 工程，且模块的 build 里用了 Spring Boot 插件"
+            )
+        } else {
+            format!(
+                "nothing to write: {modules} module(s) and {found} Spring Boot application(s) found. Check that the project builds with Maven or Gradle and that the modules apply the Spring Boot plugin"
+            )
+        }
+    }
+
+    /// The values were already in the file.
+    pub fn already_applied(&self) -> String {
+        if self.zh {
+            "运行配置已是最新，本次没有改动".to_string()
+        } else {
+            "the run configurations were already up to date; nothing changed".to_string()
         }
     }
 
