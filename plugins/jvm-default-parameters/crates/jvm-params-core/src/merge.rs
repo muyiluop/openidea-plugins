@@ -179,6 +179,60 @@ pub fn dedupe_args(args: &[String]) -> Vec<String> {
     out
 }
 
+/// Rewrites the tokens this plugin wrote last time (`previous`) to the values it
+/// writes now (`next`), keeping every token the user changed or added.
+///
+/// The entries in `.openidea/run.toml` are the plugin's own: `append` mode exists
+/// so a *user's* value is never overwritten, but the plugin's previous value would
+/// otherwise count as the user's and a changed setting could never take effect.
+/// A token that matches `previous` is replaced in place by the token for the same
+/// option in `next`, or dropped when the setting no longer sets that option; a
+/// token that no longer matches (the user edited it) is left alone.
+pub fn replace_previous(base: &[String], previous: &[String], next: &[String]) -> Vec<String> {
+    let mut used = vec![false; next.len()];
+    let mut out = Vec::with_capacity(base.len() + next.len());
+    for arg in base {
+        if !previous.iter().any(|old| old == arg) {
+            out.push(arg.clone());
+            continue;
+        }
+        let replacement = match option_key(arg) {
+            Some(key) => next
+                .iter()
+                .enumerate()
+                .position(|(index, candidate)| !used[index] && option_key(candidate).as_deref() == Some(key.as_str())),
+            None => next.iter().enumerate().position(|(index, candidate)| !used[index] && candidate == arg),
+        };
+        if let Some(index) = replacement {
+            used[index] = true;
+            out.push(next[index].clone());
+        }
+    }
+    out
+}
+
+/// Takes over the options a configuration already carries for keys the settings
+/// configure now.
+///
+/// A file written before the plugin recorded what it wrote (no [`Previous`]) has
+/// the plugin's old values, and there is no way to tell them from values the user
+/// chose. The plugin wrote these entries, so a configured key is taken over once;
+/// any other token — a user's extra `-D`, a program argument — is kept, and from
+/// then on the file carries the marker, so later changes only replace the
+/// plugin's own values.
+pub fn adopt_configured(base: &[String], next: &[String]) -> Vec<String> {
+    base.iter()
+        .map(|arg| match option_key(arg) {
+            Some(key) => next
+                .iter()
+                .find(|candidate| option_key(candidate).as_deref() == Some(key.as_str()))
+                .cloned()
+                .unwrap_or_else(|| arg.clone()),
+            None => arg.clone(),
+        })
+        .collect()
+}
+
 /// Splits the JVM properties out of a list, for previews: the `-D…` entries.
 pub fn properties(args: &[String]) -> Vec<(String, String)> {
     args.iter()

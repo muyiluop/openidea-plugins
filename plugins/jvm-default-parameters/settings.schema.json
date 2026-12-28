@@ -4,7 +4,7 @@
     "jvmParams.enabled": {
       "type": "boolean",
       "title": "Enable JVM Default Parameters",
-      "description": "Master switch. When off, nothing is written: no .openidea/run.toml entry, and the automatic re-apply stops.",
+      "description": "Master switch. When off, nothing is written: no .openidea/run.toml entry, and the automatic re-apply stops. If a settings change does not show up in the run configurations, run the command \"JVM Parameters: Refresh Launch Configurations\".",
       "default": true,
       "group": "Parameters"
     },
@@ -35,7 +35,10 @@
       "type": "string",
       "title": "Merge mode",
       "description": "append keeps every value a configuration already sets and only fills the gaps; override replaces the value of a JVM switch the configuration already sets. Both keep the order the configuration already has, and both are idempotent.",
-      "enum": ["append", "override"],
+      "enum": [
+        "append",
+        "override"
+      ],
       "default": "append",
       "group": "Parameters"
     }

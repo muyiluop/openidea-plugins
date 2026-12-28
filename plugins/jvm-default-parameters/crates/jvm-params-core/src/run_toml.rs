@@ -23,7 +23,7 @@
 //! cannot read safely — a multi-line array, a `[[configurations]]` header it does
 //! not recognize, or two tables with the same id.
 
-use crate::merge::{merge_args, option_key};
+use crate::merge::{adopt_configured, merge_args, option_key, replace_previous};
 use crate::settings::Defaults;
 use crate::shell::{join_args, split_args};
 use crate::springboot::App;
@@ -106,6 +106,85 @@ pub fn entries(apps: &[App], defaults: &Defaults) -> Vec<Entry> {
         .collect()
 }
 
+/// First characters of the comment line that records what the plugin itself put
+/// into the file last time.
+pub const MARKER_PREFIX: &str = "# jvm-default-parameters: ";
+
+/// The parameters the plugin wrote last time, as read back from [`MARKER_PREFIX`].
+/// A setting that changes later has to replace *these* tokens; a token the user
+/// edited no longer matches and is kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Previous {
+    pub vm: Vec<String>,
+    pub program: Vec<String>,
+}
+
+impl Previous {
+    pub fn of(defaults: &Defaults) -> Self {
+        Self { vm: defaults.vm_options.clone(), program: defaults.program_args.clone() }
+    }
+
+    /// Whether the file carries no record of what the plugin wrote (it predates
+    /// the marker, or the plugin never wrote it).
+    pub fn is_empty(&self) -> bool {
+        self.vm.is_empty() && self.program.is_empty()
+    }
+}
+
+/// The comment line recording what the plugin applied, so the next apply can tell
+/// its own previous values from values the user set.
+pub fn marker(defaults: &Defaults) -> String {
+    let value = serde_json::json!({ "vm": defaults.vm_options, "program": defaults.program_args });
+    format!("{MARKER_PREFIX}{value}")
+}
+
+/// Splits the marker comment line(s) off a file, keeping their line endings.
+fn split_marker(text: &str) -> (String, String) {
+    let mut marker = String::new();
+    let mut body = String::new();
+    for line in text.split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']).starts_with(MARKER_PREFIX) {
+            marker.push_str(line);
+        } else {
+            body.push_str(line);
+        }
+    }
+    (marker, body)
+}
+
+/// The file text without the marker comment.
+pub fn strip_marker(text: &str) -> String {
+    split_marker(text).1
+}
+
+/// What the plugin itself wrote last time; empty for a file it has not written.
+pub fn previous_defaults(text: &str) -> Previous {
+    for line in text.lines() {
+        let Some(raw) = line.trim().strip_prefix(MARKER_PREFIX) else { continue };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else { continue };
+        let list = |key: &str| -> Vec<String> {
+            value
+                .get(key)
+                .and_then(|value| value.as_array())
+                .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default()
+        };
+        return Previous { vm: list("vm"), program: list("program") };
+    }
+    Previous::default()
+}
+
+/// Puts the marker comment above `body`.
+fn with_marker(body: &str, defaults: &Defaults) -> String {
+    let newline = newline_of(body);
+    let marker = marker(defaults);
+    if body.is_empty() {
+        format!("{marker}{newline}")
+    } else {
+        format!("{marker}{newline}{body}")
+    }
+}
+
 /// Merges `entries` into the text of an existing file: a table whose `id` matches
 /// keeps the fields this plugin does not own (environment, working directory,
 /// before-launch tasks, …) and gets its command line merged, every other table is
@@ -113,15 +192,29 @@ pub fn entries(apps: &[App], defaults: &Defaults) -> Vec<Entry> {
 /// many tables were added or changed; `Err` means the file was left untouched
 /// because rewriting it safely was not possible.
 pub fn upsert(text: &str, entries: &[Entry], defaults: &Defaults) -> Result<(String, usize), String> {
-    let newline = newline_of(text);
-    let mut blocks = blocks(text)?;
+    upsert_with(text, entries, defaults, &Previous::default())
+}
+
+/// [`upsert`] for a file this plugin wrote before: tokens that match `previous`
+/// are the plugin's own values and are replaced by the current ones (or dropped
+/// when the setting no longer sets them), so changing a value in Settings updates
+/// the file instead of being mistaken for a value the user chose.
+pub fn upsert_with(
+    text: &str,
+    entries: &[Entry],
+    defaults: &Defaults,
+    previous: &Previous,
+) -> Result<(String, usize), String> {
+    let body = strip_marker(text);
+    let newline = newline_of(&body);
+    let mut blocks = blocks(&body)?;
     let mut changed = 0usize;
     let mut appended: Vec<String> = Vec::new();
 
     for entry in entries {
         match blocks.iter().position(|block| block.id.as_deref() == Some(entry.id.as_str())) {
             Some(index) => {
-                let merged = merge_block(&blocks[index], entry, defaults);
+                let merged = merge_block(&blocks[index], entry, defaults, previous);
                 if merged != blocks[index].text {
                     changed += 1;
                     blocks[index].text = merged;
@@ -134,7 +227,16 @@ pub fn upsert(text: &str, entries: &[Entry], defaults: &Defaults) -> Result<(Str
         }
     }
 
-    Ok((render(blocks, appended, newline), changed))
+    let rendered = render(blocks, appended, newline);
+    if rendered.trim().is_empty() {
+        return Ok((String::new(), changed));
+    }
+    // Without a configuration of its own there is nothing the marker could
+    // describe, and adding it would rewrite a file the scan could not vouch for.
+    if entries.is_empty() {
+        return Ok((rendered, changed));
+    }
+    Ok((with_marker(&rendered, defaults), changed))
 }
 
 /// Removes the configurations this plugin wrote for applications the IDE no longer
@@ -146,8 +248,9 @@ pub fn upsert(text: &str, entries: &[Entry], defaults: &Defaults) -> Result<(Str
 /// the user's own configurations, other kinds — is left alone. Returns the new
 /// text and the removed ids.
 pub fn prune_stale(text: &str, entries: &[Entry]) -> Result<(String, Vec<String>), String> {
-    let newline = newline_of(text);
-    let blocks = blocks(text)?;
+    let (marker, body) = split_marker(text);
+    let newline = newline_of(&body);
+    let blocks = blocks(&body)?;
     let wanted: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
     let mut kept: Vec<Block> = Vec::new();
     let mut removed: Vec<String> = Vec::new();
@@ -162,7 +265,7 @@ pub fn prune_stale(text: &str, entries: &[Entry]) -> Result<(String, Vec<String>
             _ => kept.push(block),
         }
     }
-    Ok((render(kept, Vec::new(), newline), removed))
+    Ok((format!("{marker}{}", render(kept, Vec::new(), newline)), removed))
 }
 
 /// Whether stale configurations may be deleted.
@@ -345,11 +448,25 @@ fn multi_line_array(line: &str) -> bool {
 /// line, in its original order, comments included: applying the parameters to a
 /// configuration the user has edited and committed should show up as a one-line
 /// diff, not as a rewritten file.
-fn merge_block(block: &Block, entry: &Entry, defaults: &Defaults) -> String {
+fn merge_block(block: &Block, entry: &Entry, defaults: &Defaults, previous: &Previous) -> String {
     let fields = values(&block.text);
     let existing_args = array_value(fields.get("args")).unwrap_or_default();
     let (existing_program_args, existing_vm) = split_command_args(&existing_args);
     let classpath = classpath_of(&existing_args).unwrap_or_else(|| CLASSPATH.to_string());
+    // A configuration this plugin wrote but without a marker (an older version)
+    // hands its configured keys over once, so a changed setting is not stuck
+    // behind a value that looks like the user's.
+    let adopt = previous.is_empty() && looks_managed(block);
+    let existing_vm = if adopt {
+        adopt_configured(&existing_vm, &defaults.vm_options)
+    } else {
+        replace_previous(&existing_vm, &previous.vm, &defaults.vm_options)
+    };
+    let existing_program_args = if adopt {
+        adopt_configured(&existing_program_args, &defaults.program_args)
+    } else {
+        replace_previous(&existing_program_args, &previous.program, &defaults.program_args)
+    };
 
     let mut args = merge_args(&existing_vm, &defaults.vm_options, defaults.mode);
     args.push("-cp".to_string());
@@ -633,7 +750,7 @@ mod tests {
     }
 
     fn merge(text: &str, entries: &[Entry], defaults: &Defaults) -> (String, usize) {
-        upsert(text, entries, defaults).expect("upsert")
+        upsert_with(text, entries, defaults, &previous_defaults(text)).expect("upsert")
     }
 
     #[test]
@@ -659,7 +776,8 @@ mod tests {
     fn appends_to_an_empty_file() {
         let (text, changed) = merge("", &entries(&[app()], &defaults()), &defaults());
         assert_eq!(changed, 1);
-        assert!(text.starts_with("[[configurations]]\n"), "{text}");
+        assert!(text.starts_with(MARKER_PREFIX), "{text}");
+        assert!(text.contains("\n[[configurations]]\n"), "{text}");
     }
 
     #[test]
@@ -678,6 +796,59 @@ mod tests {
         let (second, changed) = merge(&first, &entries(&[app()], &defaults), &defaults);
         assert_eq!(changed, 0, "second pass must not change anything:\n{second}");
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn the_marker_records_what_was_applied() {
+        let defaults = defaults();
+        let (text, _) = merge("", &entries(&[app()], &defaults), &defaults);
+        assert_eq!(previous_defaults(&text), Previous::of(&defaults));
+    }
+
+    #[test]
+    fn a_changed_default_replaces_the_plugins_own_previous_value() {
+        let first = defaults();
+        let (text, _) = merge("", &entries(&[app()], &first), &first);
+        let mut second = first.clone();
+        second.vm_options[0] = "-Xmx4g".to_string();
+        let (text, changed) = merge(&text, &entries(&[app()], &second), &second);
+        assert_eq!(changed, 1, "{text}");
+        assert!(text.contains("\"-Xmx4g\""), "{text}");
+        assert!(!text.contains("\"-Xmx2g\""), "the previous value is still there:\n{text}");
+    }
+
+    #[test]
+    fn a_value_the_user_edited_is_not_replaced_by_a_changed_default() {
+        let first = defaults();
+        let (text, _) = merge("", &entries(&[app()], &first), &first);
+        // The user changes the entry in the IDE's run-configuration editor.
+        let edited: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("args = ") {
+                    line.replace("\"-Xmx2g\"", "\"-Xmx1g\"")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut second = first.clone();
+        second.vm_options[0] = "-Xmx4g".to_string();
+        let (text, _) = merge(&format!("{edited}\n"), &entries(&[app()], &second), &second);
+        assert!(text.contains("\"-Xmx1g\""), "the user's value was replaced:\n{text}");
+        assert!(!strip_marker(&text).contains("\"-Xmx4g\""), "{text}");
+    }
+
+    #[test]
+    fn a_default_removed_from_the_settings_leaves_the_file() {
+        let first = defaults();
+        let (text, _) = merge("", &entries(&[app()], &first), &first);
+        let mut second = first.clone();
+        second.vm_options.retain(|arg| !arg.starts_with("-Dnacos"));
+        let (text, changed) = merge(&text, &entries(&[app()], &second), &second);
+        assert_eq!(changed, 1, "{text}");
+        assert!(!text.contains("-Dnacos"), "{text}");
     }
 
     #[test]
@@ -700,14 +871,16 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_configuration_keeps_its_own_vm_options_and_extra_fields() {
+    fn an_old_plugin_configuration_adopts_the_configured_keys_and_keeps_extra_fields() {
         let existing = format!(
             "[[configurations]]\nid = \"{APP}\"\nname = \"AttachDmaApplication\"\nkind = \"spring-boot\"\nmodule = \"attach-dma\"\ncommand = \"java\"\ndebug-adapter = \"java-debug\"\nargs = [\"-Xmx4g\", \"-cp\", \"${{classpath}}\", \"com.attach.dma.AttachDmaApplication\", \"--spring.profiles.active=dev\"]\nenv = {{ A = \"1\" }}\n"
         );
         let (text, changed) = merge(&existing, &entries(&[app()], &defaults()), &defaults());
         assert_eq!(changed, 1);
-        assert!(text.contains("\"-Xmx4g\""), "the configuration's own value stays: {text}");
-        assert!(!text.contains("\"-Xmx2g\""), "{text}");
+        // A file without the marker predates the plugin's record of what it wrote:
+        // the keys the settings configure are taken over once.
+        assert!(text.contains("\"-Xmx2g\""), "the configured value is missing: {text}");
+        assert!(!strip_marker(&text).contains("\"-Xmx4g\""), "{text}");
         assert!(text.contains("\"-Dnacos.namespace=new_dev_local\""), "the missing option is added: {text}");
         assert!(text.contains("\"--server.port=8081\""), "{text}");
         assert!(
@@ -723,7 +896,7 @@ mod tests {
         let (first, _) = merge("", &entries(&[app()], &defaults), &defaults);
         let (second, changed) = merge(&first, &entries(&[app()], &defaults), &defaults);
         assert_eq!(changed, 0, "{second}");
-        assert_eq!(second.matches("--server.port=8081").count(), 1, "{second}");
+        assert_eq!(strip_marker(&second).matches("--server.port=8081").count(), 1, "{second}");
     }
 
     #[test]
@@ -735,7 +908,7 @@ mod tests {
         );
         let (text, _) = merge(&existing, &entries(&[app()], &defaults), &defaults);
         assert!(text.contains("\"-Xmx2g\""), "{text}");
-        assert!(!text.contains("\"-Xmx4g\""), "{text}");
+        assert!(!strip_marker(&text).contains("\"-Xmx4g\""), "{text}");
         assert!(text.contains("${classpath}"), "{text}");
     }
 
@@ -815,6 +988,7 @@ mod tests {
     fn only_the_command_line_changes_in_a_user_edited_table() {
         let existing = format!(
             concat!(
+                "{marker}\n",
                 "# my run configurations\n",
                 "[[configurations]]\n",
                 "id = \"{APP}\"    # the app\n",
@@ -828,12 +1002,16 @@ mod tests {
                 "env = {{ PROFILE = \"dev\" }}\n",
                 "working-directory = \"attach-dma\"\n",
             ),
-            APP = APP
+            APP = APP,
+            marker = marker(&defaults())
         );
         let (text, changed) = merge(&existing, &entries(&[app()], &defaults()), &defaults());
         assert_eq!(changed, 1);
         // Untouched lines keep their text, order and comments.
-        assert!(text.starts_with("# my run configurations\n[[configurations]]\n"), "{text}");
+        assert!(
+            strip_marker(&text).starts_with("# my run configurations\n[[configurations]]\n"),
+            "{text}"
+        );
         assert!(text.contains("# the app"), "the trailing comment stays: {text}");
         assert!(text.contains("\nenv = { PROFILE = \"dev\" }\n"), "{text}");
         assert!(text.contains("working-directory = \"attach-dma\"\n"), "{text}");

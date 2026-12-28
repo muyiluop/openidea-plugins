@@ -1,6 +1,6 @@
 id = "muyiluop.jvm-default-parameters"
 name = "JVM Default Parameters"
-version = "0.9.0"
+version = "0.9.1"
 description = "Adds your JVM options (-Xmx, -D, -XX) and program arguments to every launch configuration the IDE shows for the project: it writes the Spring Boot application configurations the IDE detects by itself into .openidea/run.toml with your parameters on the command line, and keeps that file in sync automatically — on IDE start, when the file is deleted or overwritten, and when the settings or a build file change. A multi-module or micro-service workspace is configured once instead of per configuration."
 authors = ["muyiluop"]
 license = "MIT"
@@ -13,7 +13,10 @@ activation = [
     "on-startup-finished",
     "on-event:files-changed",
     "on-event:editor-focused",
-    "on-schedule:60",
+    # Settings › Plugins apply writes the project's `.openidea/settings.toml`
+    # through the settings store, which produces no file-system event: the only
+    # signal is this one (API 1.4, `events`).
+    "on-event:settings-changed",
     "on-command:jvm-params.apply-run-files",
     "on-command:jvm-params.preview",
 ]
@@ -33,7 +36,7 @@ schema = "settings.schema.json"
 
 [[contributes.commands]]
 id = "jvm-params.apply-run-files"
-title = "JVM Parameters: Apply to All Launch Configurations"
+title = "JVM Parameters: Refresh Launch Configurations"
 category = "JVM Parameters"
 
 [[contributes.commands]]

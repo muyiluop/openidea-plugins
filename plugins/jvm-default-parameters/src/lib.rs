@@ -62,12 +62,16 @@ pub struct JvmParams {
 impl JvmParams {
     /// Re-applies the project's settings when `run.toml` is missing or does not
     /// carry them (yet). Cheap when nothing changed: it only reads the file.
-    fn consider(&self, project: &Project) {
+    ///
+    /// `force` skips that check: after a settings change the parameters can
+    /// differ in a way the file's text cannot reveal (`mode`, `pruneStale`),
+    /// and the merge itself is idempotent, so a rescan is the reliable answer.
+    fn consider(&mut self, project: &Project, force: bool) {
         let defaults = load_defaults_for(project);
         if !defaults.enabled || !defaults.has_parameters() {
             return;
         }
-        if self.scanned && !needs_apply(project, &defaults) {
+        if !force && self.scanned && !needs_apply(project, &defaults) {
             return;
         }
         apply_quietly(project, &defaults);
@@ -98,7 +102,7 @@ impl Plugin for JvmParams {
         for kind in [
             openidea_plugin::EventKind::FilesChanged,
             openidea_plugin::EventKind::EditorFocused,
-            openidea_plugin::EventKind::Scheduled,
+            openidea_plugin::EventKind::SettingsChanged,
         ] {
             let _ = host::subscribe(kind);
         }
@@ -108,7 +112,7 @@ impl Plugin for JvmParams {
             &format!("jvm-default-parameters: activation, {} open project(s)", projects.len()),
         );
         for project in &projects {
-            self.consider(project);
+            self.consider(project, false);
         }
         self.scanned = true;
         Ok(())
@@ -116,30 +120,42 @@ impl Plugin for JvmParams {
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         let mut paths: Vec<String> = Vec::new();
-        let mut scheduled = false;
+        let mut settings_changed = false;
+        let mut relevant_change = false;
         for event in events {
             match event {
-                Event::FilesChanged(files) => paths.extend(
-                    files
+                Event::FilesChanged(files) => {
+                    let changed: Vec<String> = files
                         .created
                         .iter()
                         .chain(files.modified.iter())
                         .chain(files.removed.iter())
                         .filter(|path| is_relevant_change(path))
-                        .cloned(),
-                ),
+                        .cloned()
+                        .collect();
+                    relevant_change |= !changed.is_empty();
+                    paths.extend(changed);
+                }
                 Event::EditorFocused(Some(path)) => paths.push(path.clone()),
-                Event::Scheduled => scheduled = true,
+                // Only this plugin's own settings arrive here: the host diffs
+                // the plugin's schema keys and drops the event when none moved.
+                Event::Other { kind, .. } if kind == "settings-changed" => settings_changed = true,
                 _ => {}
             }
         }
+        if settings_changed {
+            host::log(
+                openidea_plugin::LogLevel::Info,
+                "jvm-default-parameters: settings changed, re-applying",
+            );
+        }
         // The changed file's own project is the most precise handle; a window
         // context and the open-project list cover the rest.
-        let mut seen = std::collections::BTreeSet::new();
+        let mut roots = std::collections::BTreeSet::new();
         let mut projects: Vec<Project> = Vec::new();
         let mut push = |project: Project, projects: &mut Vec<Project>| {
             if let Ok(root) = project.root() {
-                if seen.insert(root) {
+                if roots.insert(root) {
                     projects.push(project);
                 }
             }
@@ -152,13 +168,23 @@ impl Plugin for JvmParams {
         if let Some(project) = ctx.project() {
             push(project, &mut projects);
         }
-        if scheduled || projects.is_empty() {
+        // A settings change made in a window without a project (Settings can be
+        // its own window) concerns every open project: global values changed, so
+        // each project has to re-check its own layer.
+        if settings_changed || projects.is_empty() {
             for project in host::projects().unwrap_or_default() {
                 push(project, &mut projects);
             }
         }
         for project in &projects {
-            self.consider(project);
+            // A build file or the settings file changed: rescan instead of trusting
+            // the tokens already in `run.toml` (a new module adds an application
+            // without changing any parameter).
+            if settings_changed || relevant_change {
+                self.consider(project, true);
+            } else {
+                self.consider(project, false);
+            }
         }
         self.scanned = true;
     }
@@ -206,6 +232,8 @@ struct Outcome {
 
 /// Re-applies the parameters without asking, logging the outcome instead of
 /// notifying: this runs on every activation (startup, file change, editor focus).
+/// Re-applies the parameters without asking, logging the outcome instead of
+/// notifying: this runs on every activation (startup, file change, editor focus).
 fn apply_quietly(project: &Project, defaults: &Defaults) {
     let text = Text::new();
     match write_run_toml(project, defaults, &text) {
@@ -228,10 +256,12 @@ fn apply_quietly(project: &Project, defaults: &Defaults) {
                 }
             }
         }
-        Err(error) => host::log(
-            openidea_plugin::LogLevel::Warn,
-            &format!("jvm-default-parameters: could not apply: {error}"),
-        ),
+        Err(error) => {
+            host::log(
+                openidea_plugin::LogLevel::Warn,
+                &format!("jvm-default-parameters: could not apply: {error}"),
+            );
+        }
     }
 }
 
@@ -418,7 +448,10 @@ fn save_run_toml(
     } else {
         String::new()
     };
-    let (text, changed) = run_toml::upsert(&existing, entries, defaults)
+    // What this plugin wrote last time, so a value changed in Settings replaces
+    // its own previous token instead of being taken for a value the user chose.
+    let previous = run_toml::previous_defaults(&existing);
+    let (text, changed) = run_toml::upsert_with(&existing, entries, defaults, &previous)
         .map_err(|err| Error::Failed(format!("{}: {err}", run_toml::RUN_TOML)))?;
     let (text, pruned) = if prune {
         run_toml::prune_stale(&text, entries)
@@ -426,13 +459,13 @@ fn save_run_toml(
     } else {
         (text, Vec::new())
     };
-    if changed == 0 && pruned.is_empty() {
+    if text == existing {
         return Ok((0, pruned));
     }
     // Last line of defence: a rewrite that would leave nothing must never replace
     // a file that had something in it. Losing the user's launch configurations is
     // worse than leaving a stale entry behind.
-    if text.trim().is_empty() && !existing.trim().is_empty() {
+    if run_toml::strip_marker(&text).trim().is_empty() && !existing.trim().is_empty() {
         return Err(Error::Failed(format!(
             "{}: refusing to replace a non-empty file with an empty one",
             run_toml::RUN_TOML
@@ -579,6 +612,84 @@ mod tests {
         project.read_file(run_toml::RUN_TOML).unwrap_or_default()
     }
 
+    /// The event the workbench posts on Settings › Plugins → Apply, after the
+    /// host checked that one of this plugin's own keys changed.
+    fn settings_changed() -> Event {
+        Event::Other {
+            kind: "settings-changed".into(),
+            data: "[\"jvmParams.vmOptions\"]".into(),
+        }
+    }
+
+    #[test]
+    fn activation_listens_to_settings_changes() {
+        let mock = project("/review-jvm");
+        let mut plugin = JvmParams::default();
+        let context = mock.context(PLUGIN_ID);
+        plugin.activate(&context).expect("activation");
+
+        assert!(
+            mock.subscriptions().contains(&openidea_plugin::EventKind::SettingsChanged),
+            "the settings-changed event is not subscribed: {:?}",
+            mock.subscriptions()
+        );
+    }
+
+    #[test]
+    fn a_settings_change_creates_a_missing_run_toml() {
+        let mock = project("/review-jvm");
+        mock.add_file("pom.xml", POM);
+        mock.add_file("src/main/java/demo/App.java", APP);
+        mock.set_setting("jvmParams.vmOptions", "\"-Xmx2g\"");
+        // The project was already scanned in an earlier activation, so only a
+        // real event can explain the rebuild.
+        let mut plugin = JvmParams { scanned: true, ..Default::default() };
+        let invocation = mock.invocation();
+
+        plugin.handle_events(&[settings_changed()], &invocation);
+
+        assert!(
+            read_run_toml(&mock).contains("application:demo.App"),
+            "settings-changed did not create run.toml"
+        );
+    }
+
+    #[test]
+    fn a_settings_change_reapplies_even_when_every_token_is_present() {
+        let mock = project("/review-jvm");
+        mock.add_file("pom.xml", POM);
+        mock.add_file("src/main/java/demo/App.java", APP);
+        // Every configured token is already in the file, so the cheap staleness
+        // check says "fresh" — only forcing a re-apply removes the stale table.
+        mock.add_file(
+            ".openidea/run.toml",
+            "[[configurations]]\n\
+             id = \"application:demo.App\"\n\
+             name = \"App\"\n\
+             kind = \"spring-boot\"\n\
+             command = \"java\"\n\
+             debug-adapter = \"java-debug\"\n\
+             args = [\"-Xmx2g\", \"-cp\", \"${classpath}\", \"demo.App\"]\n\
+             \n\
+             [[configurations]]\n\
+             id = \"application:demo.Gone\"\n\
+             name = \"Gone\"\n\
+             kind = \"spring-boot\"\n\
+             command = \"java\"\n\
+             debug-adapter = \"java-debug\"\n\
+             args = [\"-cp\", \"${classpath}\", \"demo.Gone\"]\n",
+        );
+        mock.set_setting("jvmParams.vmOptions", "\"-Xmx2g\"");
+        mock.set_setting("jvmParams.pruneStale", "true");
+        let mut plugin = JvmParams { scanned: true, ..Default::default() };
+        let invocation = mock.invocation();
+
+        plugin.handle_events(&[settings_changed()], &invocation);
+
+        let text = read_run_toml(&mock);
+        assert!(!text.contains("demo.Gone"), "the stale table survived:\n{text}");
+    }
+
     #[test]
     fn preview_detects_an_application_from_absolute_host_paths() {
         let mock = project("/review-jvm");
@@ -624,6 +735,26 @@ mod tests {
 
         run_command(&mock, APPLY_COMMAND);
         assert_eq!(read_run_toml(&mock), existing, "run.toml was rewritten");
+    }
+
+    #[test]
+    fn a_changed_setting_updates_the_value_the_plugin_wrote_before() {
+        let mock = project("/review-jvm");
+        mock.add_file("pom.xml", POM);
+        mock.add_file("src/main/java/demo/App.java", APP);
+        mock.set_setting("jvmParams.vmOptions", "\"-Xms2g\"");
+        run_command(&mock, APPLY_COMMAND);
+        assert!(read_run_toml(&mock).contains("-Xms2g"));
+
+        // `append` must not mistake the plugin's own previous value for a value
+        // the configuration already carried: a change in Settings has to win.
+        mock.set_setting("jvmParams.vmOptions", "\"-Xms4g\"");
+        run_command(&mock, APPLY_COMMAND);
+
+        let text = read_run_toml(&mock);
+        let args = text.lines().find(|line| line.starts_with("args = ")).unwrap_or_default();
+        assert!(args.contains("-Xms4g"), "the new value is missing:\n{text}");
+        assert!(!args.contains("-Xms2g"), "the previous value survived:\n{text}");
     }
 
     #[test]
